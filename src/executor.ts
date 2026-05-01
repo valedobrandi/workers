@@ -2,10 +2,59 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { fileURLToPath } from "url";
-import { execSync } from "child_process";
+import { spawn } from "child_process";
 import { Contract } from "./contracts.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const LOGS_DIR = path.join(__dirname, "../logs");
+
+function ensureLogsDir() {
+  if (!fs.existsSync(LOGS_DIR)) {
+    fs.mkdirSync(LOGS_DIR, { recursive: true });
+  }
+}
+
+function spawnAsync(cmd: string, args: string[], input: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { shell: "/bin/bash", timeout: 240000 });
+    let stdout = "";
+    let stderr = "";
+
+    child.stdout?.on("data", (data) => {
+      stdout += data.toString();
+    });
+
+    child.stderr?.on("data", (data) => {
+      stderr += data.toString();
+    });
+
+    child.on("error", (err) => {
+      reject(err);
+    });
+
+    child.on("close", (code) => {
+      if (code === 0) {
+        resolve(stdout);
+      } else {
+        const err = new Error(`Process exited with code ${code}`);
+        (err as any).stderr = stderr;
+        (err as any).stdout = stdout;
+        reject(err);
+      }
+    });
+
+    child.stdin?.write(input);
+    child.stdin?.end();
+  });
+}
+
+function logError(taskId: string, message: string) {
+  ensureLogsDir();
+  const timestamp = new Date().toISOString();
+  const logFile = path.join(LOGS_DIR, "errors.log");
+  const logEntry = `[${timestamp}] [TASK-${taskId}] ${message}\n`;
+  fs.appendFileSync(logFile, logEntry, "utf-8");
+}
 
 function buildTaskPacket(contract: Contract): string {
   const constraints = (contract.constraints ?? []).join("\n");
@@ -23,7 +72,7 @@ function buildTaskPacket(contract: Contract): string {
     .join("\n\n");
 }
 
-export function runWorker(contract: Contract): string {
+export async function runWorker(contract: Contract): Promise<string> {
   const tmpDir = os.tmpdir();
   const promptTmpPath = path.join(tmpDir, `worker-prompt-${Date.now()}.txt`);
   const taskId = Date.now().toString().slice(-6);
@@ -37,21 +86,15 @@ export function runWorker(contract: Contract): string {
 
     const userMessage = buildTaskPacket(contract);
 
-    const cmd = [
-      "claude",
-      "--model claude-haiku-4-5-20251001",
+    const args = [
+      "--model", "claude-haiku-4-5-20251001",
       "--dangerously-skip-permissions",
-      `--append-system-prompt "$(cat '${promptTmpPath}')"`,
-      "--output-format json",
+      `--append-system-prompt`, `$(cat '${promptTmpPath}')`,
+      "--output-format", "json",
       "-p",
-    ].join(" ");
+    ];
 
-    const rawResult = execSync(cmd, {
-      input: userMessage,
-      encoding: "utf-8",
-      timeout: 240000,
-      shell: "/bin/bash",
-    });
+    const rawResult = await spawnAsync("claude", args, userMessage);
 
     let workerOutput: string;
     try {
@@ -61,7 +104,9 @@ export function runWorker(contract: Contract): string {
       workerOutput = rawResult;
     }
 
-    process.stderr.write(`[WORKER ${taskId}] SUCCESS — output: ${workerOutput.slice(0, 200)}\n`);
+    const successMsg = `SUCCESS — output: ${workerOutput.slice(0, 200)}`;
+    process.stderr.write(`[WORKER ${taskId}] ${successMsg}\n`);
+    logError(taskId, successMsg);
 
     return JSON.stringify(
       {
@@ -74,11 +119,14 @@ export function runWorker(contract: Contract): string {
     );
   } catch (err: any) {
     process.stderr.write(`[WORKER ${taskId}] FAILED — ${err.message}\n`);
+    logError(taskId, `FAILED — ${err.message}`);
     if (err.stderr) {
       process.stderr.write(`[WORKER ${taskId}] stderr: ${err.stderr}\n`);
+      logError(taskId, `stderr: ${err.stderr}`);
     }
     if (err.stdout) {
       process.stderr.write(`[WORKER ${taskId}] stdout: ${err.stdout}\n`);
+      logError(taskId, `stdout: ${err.stdout}`);
     }
 
     return JSON.stringify(

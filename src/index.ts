@@ -97,7 +97,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         constraints,
       });
 
-      const result = runWorker({
+      const result = await runWorker({
         task,
         context_needed: contextNeeded,
         expected_output: expectedOutput,
