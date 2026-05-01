@@ -77,6 +77,9 @@ export async function runWorker(contract: Contract): Promise<string> {
   const promptTmpPath = path.join(tmpDir, `worker-prompt-${Date.now()}.txt`);
   const taskId = Date.now().toString().slice(-6);
 
+  const contextFiles = contract.context_needed.join(", ");
+  process.stderr.write(`[WORKER ${taskId}] context: [${contextFiles}]\n`);
+
   try {
     const promptPath = path.join(__dirname, "../src/prompts", "worker.txt");
     const systemPrompt = fs.readFileSync(promptPath, "utf-8");
