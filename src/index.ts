@@ -7,8 +7,8 @@ import {
   Tool,
 } from "@modelcontextprotocol/sdk/types.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { validateContract } from "./validators.js";
-import { runWorker } from "./executor.js";
+import { validateContract } from "./validators.js"; 
+import { runWorker } from "./executor.js"; 
 
 const server = new Server({
   name: "workers",
@@ -25,14 +25,14 @@ const tools: Tool[] = [
     name: "junior-engineer-worker",
     description: `Delegate ONE atomic task to a Junior Engineer agent.
 
-The Junior Engineer is haiku model with full toolscmd access. It reads what it needs,
-acts, and returns synthesised facts — never raw content.
+    The Junior Engineer is haiku model with full toolscmd access. It reads what it needs,
+    acts, and returns synthesised facts — never raw content.
 
-YOU provide: what to achieve and where.
-JUNIOR decides: whether to read first, what to change, how to verify.
+    YOU provide: what to achieve and where.
+    JUNIOR decides: whether to read first, what to change, how to verify.
 
-One call = one concern. If you need two things done, make two calls.
-Never describe the solution — describe the goal.`,
+    One call = one concern. If you need two things done, make two calls.
+    Never describe the solution — describe the goal.`,
 
     inputSchema: {
       type: "object" as const,
@@ -68,12 +68,10 @@ Never describe the solution — describe the goal.`,
   },
 ];
 
-// Handle ListTools request
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
   tools,
 }));
 
-// Handle CallTool request
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const { name, arguments: args = {} } = request.params;
   const argsObj = args as Record<string, unknown>;
@@ -83,38 +81,23 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
   try {
     if (name === "junior-engineer-worker") {
-      const task = argsObj.task as string;
-      const contextNeeded = argsObj.context_needed as string[];
-      const expectedOutput = argsObj.expected_output as string;
-      const successCriteria = argsObj.success_criteria as string;
-      const constraints = argsObj.constraints as string[] | undefined;
+      const contract = {
+        task: argsObj.task,
+        context_needed: argsObj.context_needed,
+        expected_output: argsObj.expected_output,
+        success_criteria: argsObj.success_criteria,
+        constraints: argsObj.constraints,
+      };
 
-      validateContract({
-        task,
-        context_needed: contextNeeded,
-        expected_output: expectedOutput,
-        success_criteria: successCriteria,
-        constraints,
-      });
+      validateContract(contract);
 
-      const result = await runWorker({
-        task,
-        context_needed: contextNeeded,
-        expected_output: expectedOutput,
-        success_criteria: successCriteria,
-        constraints,
-      });
+      const workerResult = await runWorker(contract);
 
       const duration = Date.now() - start;
-      process.stderr.write(`[MCP] ${name} DONE — ${duration}ms — ${result.slice(0, 100)}\n`);
+      process.stderr.write(`[MCP] ${name} DONE — ${duration}ms\n`);
 
       return {
-        content: [
-          {
-            type: "text",
-            text: result,
-          },
-        ],
+        content: [{ type: "text", text: workerResult }],
       };
     }
 
@@ -126,14 +109,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       content: [
         {
           type: "text",
-          text: JSON.stringify(
-            {
-              STATUS: "FAILURE",
-              ERROR: err.message,
-            },
-            null,
-            2
-          ),
+          text: JSON.stringify({ STATUS: "FAILURE", ERROR: err.message }, null, 2),
         },
       ],
       isError: true,
@@ -144,7 +120,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 async function main() {
   const transport = new StdioServerTransport();
   await server.connect(transport);
-  console.error("Workers MCP server started");
+  console.error("Workers MCP server started (round-robin Claude/Copilot)");
 }
 
 main().catch((err) => {
