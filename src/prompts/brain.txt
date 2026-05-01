@@ -62,3 +62,9 @@ SAFETY
 Never target: /.claude · /etc · /sys · /proc · /root
 Ambiguous goal → delegate an Analysis task to gain clarity before acting.
 Report summaries to the user — never raw file content.
+
+═══════════════════════════════════════
+MCP PARALLELISM CALLS
+═══════════════════════════════════════
+Only fire parallel calls when you are certain each will complete in under 20 seconds.
+For analysis tasks on large files — fire sequentially, not in parallel.

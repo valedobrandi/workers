@@ -26,6 +26,7 @@ function buildTaskPacket(contract: Contract): string {
 export function runWorker(contract: Contract): string {
   const tmpDir = os.tmpdir();
   const promptTmpPath = path.join(tmpDir, `worker-prompt-${Date.now()}.txt`);
+  const taskId = Date.now().toString().slice(-6);
 
   try {
     const promptPath = path.join(__dirname, "../src/prompts", "worker.txt");
@@ -39,6 +40,7 @@ export function runWorker(contract: Contract): string {
     const cmd = [
       "claude",
       "--model claude-haiku-4-5-20251001",
+      "--dangerously-skip-permissions",
       `--append-system-prompt "$(cat '${promptTmpPath}')"`,
       "--output-format json",
       "-p",
@@ -59,19 +61,32 @@ export function runWorker(contract: Contract): string {
       workerOutput = rawResult;
     }
 
+    process.stderr.write(`[WORKER ${taskId}] SUCCESS — output: ${workerOutput.slice(0, 200)}\n`);
+
     return JSON.stringify(
       {
         STATUS: "SUCCESS",
+        TASK_ID: taskId,
         WORKER_OUTPUT: workerOutput,
       },
       null,
       2
     );
   } catch (err: any) {
+    process.stderr.write(`[WORKER ${taskId}] FAILED — ${err.message}\n`);
+    if (err.stderr) {
+      process.stderr.write(`[WORKER ${taskId}] stderr: ${err.stderr}\n`);
+    }
+    if (err.stdout) {
+      process.stderr.write(`[WORKER ${taskId}] stdout: ${err.stdout}\n`);
+    }
+
     return JSON.stringify(
       {
         STATUS: "FAILURE",
-        ERROR: err.stderr ?? err.message,
+        TASK_ID: taskId,
+        ERROR: err.message,
+        STDERR: err.stderr ?? "",
         STDOUT: err.stdout ?? "",
       },
       null,

@@ -78,6 +78,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const { name, arguments: args = {} } = request.params;
   const argsObj = args as Record<string, unknown>;
 
+  const start = Date.now();
+  process.stderr.write(`[MCP] ${name} START — task: ${JSON.stringify(argsObj.task)}\n`);
+
   try {
     if (name === "junior-engineer-worker") {
       const task = argsObj.task as string;
@@ -102,6 +105,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         constraints,
       });
 
+      const duration = Date.now() - start;
+      process.stderr.write(`[MCP] ${name} DONE — ${duration}ms — ${result.slice(0, 100)}\n`);
+
       return {
         content: [
           {
@@ -114,6 +120,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
     throw new Error(`Unknown tool: ${name}`);
   } catch (err: any) {
+    const duration = Date.now() - start;
+    process.stderr.write(`[MCP] ${name} ERROR — ${duration}ms — ${err.message}\n`);
     return {
       content: [
         {
