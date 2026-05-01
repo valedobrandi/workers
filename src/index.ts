@@ -20,121 +20,48 @@ server.registerCapabilities({
   tools: {},
 });
 
-// Define tools with full schemas and descriptions
 const tools: Tool[] = [
   {
-    name: "read_files",
-    description: `Read and extract information from files. Use this FIRST to understand code structure and content before making changes.
+    name: "junior-engineer-worker",
+    description: `Delegate ONE atomic task to a Junior Engineer agent.
 
-WORKFLOW:
-1. Always read files first to understand context
-2. Identify structure, dependencies, imports
-3. Plan modifications based on actual content
-4. Report findings before proceeding to write
+The Junior Engineer is haiku model with full toolscmd access. It reads what it needs,
+acts, and returns synthesised facts — never raw content.
 
-RULES:
-- Read complete file contents
-- Cannot modify anything
-- Report actual file structure and content
-- Use findings to inform write operations`,
+YOU provide: what to achieve and where.
+JUNIOR decides: whether to read first, what to change, how to verify.
+
+One call = one concern. If you need two things done, make two calls.
+Never describe the solution — describe the goal.`,
 
     inputSchema: {
       type: "object" as const,
-      required: ["task_id", "goal", "target_files", "expected_output"],
+      required: ["task", "context_needed", "expected_output", "success_criteria"],
       properties: {
-        task_id: {
+        task: {
           type: "string",
-          description: "Unique task identifier e.g. TASK-001",
+          description: "One sentence: what outcome do you need. Not how to achieve it.",
+          maxLength: 150,
         },
-        goal: {
-          type: "string",
-          description: "One sentence — what outcome the Brain needs",
-        },
-        target_files: {
+        context_needed: {
           type: "array",
           items: { type: "string" },
-          description:
-            "Exact absolute file paths to read. Must be concrete paths, not patterns.",
+          description: "Exact file paths or data the junior engineer needs access to. No patterns.",
           minItems: 1,
         },
         expected_output: {
           type: "string",
           description:
-            "Exact form of synthesised answer — facts about the files, never raw content",
+            "What the junior engineer must return. Facts, not content. e.g. 'Confirm split succeeded and list new function names'",
         },
-        skill: {
+        success_criteria: {
           type: "string",
-          enum: ["Debugging", "TDD", "Refactoring", "Documentation", "Migration", "Analysis"],
-          description: "Worker specialisation — defaults to Analysis",
+          description: "How you will know this task is complete.",
         },
         constraints: {
           type: "array",
           items: { type: "string" },
-          description: "Hard boundaries the Worker must respect",
-        },
-      },
-    },
-  },
-  {
-    name: "write_files",
-    description: `Apply precise code modifications. Use ONLY after reading files and understanding context.
-
-WORKFLOW:
-1. Read files first (use read_files tool)
-2. Understand current implementation
-3. Write exact, minimal changes only
-4. Stay within scope of instructions
-5. Respect all constraints
-
-RULES:
-- Only modify target_files listed
-- Follow instructions exactly
-- Apply constraints strictly
-- Fail if instructions ambiguous
-- No scope expansion
-- Report exactly what changed
-
-CONSTRAINTS ENFORCEMENT:
-- Do not add features beyond instructions
-- Do not refactor code not mentioned
-- Do not optimize unless instructed
-- Do not change unrelated code
-- Do not add error handling unless specified`,
-
-    inputSchema: {
-      type: "object" as const,
-      required: ["target_files", "instructions", "task_id", "goal", "expected_output"],
-      properties: {
-        target_files: {
-          type: "array",
-          items: { type: "string" },
-          description:
-            "Exact absolute paths of files to modify. Must exist and be in scope.",
-          minItems: 1,
-        },
-        instructions: {
-          type: "string",
-          description:
-            "Explicit modification description. Must be specific and unambiguous. Examples: 'Add function X', 'Change line Y from A to B', 'Import Z from module'",
-          minLength: 10,
-        },
-        task_id: {
-          type: "string",
-          description: "Unique identifier for this task",
-        },
-        goal: {
-          type: "string",
-          description: "The high-level objective of this modification",
-        },
-        expected_output: {
-          type: "string",
-          description: "Description of what the successful result should look like",
-        },
-        constraints: {
-          type: "array",
-          items: { type: "string" },
-          description:
-            "Rules and boundaries. Examples: 'Do not add dependencies', 'Keep file under 100 lines', 'Use TypeScript types'",
+          description: "Hard constraints the junior engineer must respect",
         },
       },
     },
@@ -152,61 +79,26 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const argsObj = args as Record<string, unknown>;
 
   try {
-    if (name === "read_files") {
-      const targetFiles = argsObj.target_files as string[];
-      const taskId = argsObj.task_id as string;
-      const goal = argsObj.goal as string;
+    if (name === "junior-engineer-worker") {
+      const task = argsObj.task as string;
+      const contextNeeded = argsObj.context_needed as string[];
       const expectedOutput = argsObj.expected_output as string;
-
-      validateContract({
-        operation: "read",
-        target_files: targetFiles,
-        task_id: taskId,
-        goal,
-        expected_output: expectedOutput,
-      });
-
-      const result = runWorker({
-        operation: "read",
-        target_files: targetFiles,
-        task_id: taskId,
-        goal,
-        expected_output: expectedOutput,
-      });
-
-      return {
-        content: [
-          {
-            type: "text",
-            text: result,
-          },
-        ],
-      };
-    } else if (name === "write_files") {
-      const targetFiles = argsObj.target_files as string[];
-      const instructions = argsObj.instructions as string;
-      const taskId = argsObj.task_id as string;
-      const goal = argsObj.goal as string;
-      const expectedOutput = argsObj.expected_output as string;
+      const successCriteria = argsObj.success_criteria as string;
       const constraints = argsObj.constraints as string[] | undefined;
 
       validateContract({
-        operation: "write",
-        target_files: targetFiles,
-        instructions,
-        task_id: taskId,
-        goal,
+        task,
+        context_needed: contextNeeded,
         expected_output: expectedOutput,
+        success_criteria: successCriteria,
         constraints,
       });
 
       const result = runWorker({
-        operation: "write",
-        target_files: targetFiles,
-        instructions,
-        task_id: taskId,
-        goal,
+        task,
+        context_needed: contextNeeded,
         expected_output: expectedOutput,
+        success_criteria: successCriteria,
         constraints,
       });
 

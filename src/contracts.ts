@@ -1,31 +1,9 @@
-export type Operation = "read" | "write";
-
-export type Skill =
-  | "Debugging"
-  | "TDD"
-  | "Refactoring"
-  | "Documentation"
-  | "Migration"
-  | "Analysis";
-
-export interface BaseContract {
-  task_id: string;
-  operation: Operation;
-  goal: string;
-  target_files: string[];
-  skill?: Skill;
+export interface WorkerContract {
+  task: string;
+  context_needed: string[];
+  expected_output: string;
+  success_criteria: string;
   constraints?: string[];
 }
 
-export interface WriteContract extends BaseContract {
-  operation: "write";
-  instructions: string;
-  expected_output: string;
-}
-
-export interface ReadContract extends BaseContract {
-  operation: "read";
-  expected_output: string;
-}
-
-export type Contract = WriteContract | ReadContract;
+export type Contract = WorkerContract;
