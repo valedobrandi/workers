@@ -2,49 +2,73 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { execSync } from "child_process";
-import os from "os";
-import { Contract, WriteContract } from "./contracts.js";
+import { Contract, WriteContract, ReadContract } from "./contracts.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-export function runWorker(contract: Contract): string {
-  let tempPromptFile: string | null = null;
+function buildTaskPacket(contract: Contract): string {
+  const skill = contract.skill ?? (contract.operation === "read" ? "Analysis" : "Refactoring");
+  const constraints = (contract.constraints ?? []).join("\n");
 
+  if (contract.operation === "write") {
+    const c = contract as WriteContract;
+    return [
+      `TASK-${c.task_id}`,
+      `GOAL: ${c.goal}`,
+      `CONTEXT NEEDED: ${c.target_files.join(", ")}`,
+      `INSTRUCTIONS:\n${c.instructions}`,
+      `SKILL: ${skill}`,
+      constraints ? `CONSTRAINTS:\n${constraints}` : "",
+      `EXPECTED OUTPUT: ${c.expected_output}`,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  } else {
+    const c = contract as ReadContract;
+    return [
+      `TASK-${c.task_id}`,
+      `GOAL: ${c.goal}`,
+      `CONTEXT NEEDED: ${c.target_files.join(", ")}`,
+      `SKILL: ${skill}`,
+      constraints ? `CONSTRAINTS:\n${constraints}` : "",
+      `EXPECTED OUTPUT: ${c.expected_output}`,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  }
+}
+
+export function runWorker(contract: Contract): string {
   try {
     const promptFile = contract.operation === "write" ? "writer.txt" : "reader.txt";
     const promptPath = path.join(__dirname, "prompts", promptFile);
     const systemPrompt = fs.readFileSync(promptPath, "utf-8");
 
-    const tools = contract.operation === "write" ? "Write" : "Read";
-    let userMessage: string;
+    // Tools scoped strictly per worker role
+    const tools = contract.operation === "write"
+      ? "Write,Edit,MultiEdit"
+      : "Read,Grep,Glob";
 
-    if (contract.operation === "write") {
-      const writeContract = contract as WriteContract;
-      userMessage = `Files: ${JSON.stringify(contract.target_files)}\n\nINSTRUCTIONS:\n${writeContract.instructions}\n\nCONSTRAINTS:\n${(contract.constraints || []).join("\n")}`;
-    } else {
-      userMessage = `Files: ${JSON.stringify(contract.target_files)}`;
-    }
-
-    tempPromptFile = path.join(os.tmpdir(), `prompt-${Date.now()}.txt`);
-    fs.writeFileSync(tempPromptFile, systemPrompt, "utf-8");
+    const userMessage = buildTaskPacket(contract);
 
     const cmd = [
-      "claude code",
+      "claude",
       "--model claude-haiku-4-5-20251001",
       "--permission-mode auto",
       `--tools "${tools}"`,
-      `--system-prompt-file "${tempPromptFile}"`,
+      `--append-system-prompt "${systemPrompt.replace(/"/g, '\\"').replace(/\n/g, "\\n")}"`,
     ].join(" ");
 
     const result = execSync(cmd, {
       input: userMessage,
       encoding: "utf-8",
-      timeout: 240000
+      timeout: 240000,
     });
 
     return JSON.stringify(
       {
         STATUS: "SUCCESS",
+        TASK_ID: contract.task_id,
         OPERATION: contract.operation,
         WORKER_OUTPUT: result,
       },
@@ -55,16 +79,11 @@ export function runWorker(contract: Contract): string {
     return JSON.stringify(
       {
         STATUS: "FAILURE",
+        TASK_ID: contract.task_id,
         ERROR: err.message,
       },
       null,
       2
     );
-  } finally {
-    if (tempPromptFile) {
-      try {
-        fs.unlinkSync(tempPromptFile);
-      } catch {}
-    }
   }
 }

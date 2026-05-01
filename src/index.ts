@@ -40,14 +40,37 @@ RULES:
 
     inputSchema: {
       type: "object" as const,
-      required: ["target_files"],
+      required: ["task_id", "goal", "target_files", "expected_output"],
       properties: {
+        task_id: {
+          type: "string",
+          description: "Unique task identifier e.g. TASK-001",
+        },
+        goal: {
+          type: "string",
+          description: "One sentence — what outcome the Brain needs",
+        },
         target_files: {
           type: "array",
           items: { type: "string" },
           description:
             "Exact absolute file paths to read. Must be concrete paths, not patterns.",
           minItems: 1,
+        },
+        expected_output: {
+          type: "string",
+          description:
+            "Exact form of synthesised answer — facts about the files, never raw content",
+        },
+        skill: {
+          type: "string",
+          enum: ["Debugging", "TDD", "Refactoring", "Documentation", "Migration", "Analysis"],
+          description: "Worker specialisation — defaults to Analysis",
+        },
+        constraints: {
+          type: "array",
+          items: { type: "string" },
+          description: "Hard boundaries the Worker must respect",
         },
       },
     },
@@ -80,7 +103,7 @@ CONSTRAINTS ENFORCEMENT:
 
     inputSchema: {
       type: "object" as const,
-      required: ["target_files", "instructions"],
+      required: ["target_files", "instructions", "task_id", "goal", "expected_output"],
       properties: {
         target_files: {
           type: "array",
@@ -94,6 +117,18 @@ CONSTRAINTS ENFORCEMENT:
           description:
             "Explicit modification description. Must be specific and unambiguous. Examples: 'Add function X', 'Change line Y from A to B', 'Import Z from module'",
           minLength: 10,
+        },
+        task_id: {
+          type: "string",
+          description: "Unique identifier for this task",
+        },
+        goal: {
+          type: "string",
+          description: "The high-level objective of this modification",
+        },
+        expected_output: {
+          type: "string",
+          description: "Description of what the successful result should look like",
         },
         constraints: {
           type: "array",
@@ -119,14 +154,24 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   try {
     if (name === "read_files") {
       const targetFiles = argsObj.target_files as string[];
+      const taskId = argsObj.task_id as string;
+      const goal = argsObj.goal as string;
+      const expectedOutput = argsObj.expected_output as string;
+
       validateContract({
         operation: "read",
         target_files: targetFiles,
+        task_id: taskId,
+        goal,
+        expected_output: expectedOutput,
       });
 
       const result = runWorker({
         operation: "read",
         target_files: targetFiles,
+        task_id: taskId,
+        goal,
+        expected_output: expectedOutput,
       });
 
       return {
@@ -140,12 +185,18 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     } else if (name === "write_files") {
       const targetFiles = argsObj.target_files as string[];
       const instructions = argsObj.instructions as string;
+      const taskId = argsObj.task_id as string;
+      const goal = argsObj.goal as string;
+      const expectedOutput = argsObj.expected_output as string;
       const constraints = argsObj.constraints as string[] | undefined;
 
       validateContract({
         operation: "write",
         target_files: targetFiles,
         instructions,
+        task_id: taskId,
+        goal,
+        expected_output: expectedOutput,
         constraints,
       });
 
@@ -153,6 +204,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         operation: "write",
         target_files: targetFiles,
         instructions,
+        task_id: taskId,
+        goal,
+        expected_output: expectedOutput,
         constraints,
       });
 
