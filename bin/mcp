@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+
+INPUT=$(cat)
+
+node dist/index.js <<< "$INPUT"

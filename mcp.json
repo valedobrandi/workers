@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "workers": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["/home/bernardoalbuquerque/.claude/workers/mcp.json"]
+    }
+  }
+}
