@@ -19,6 +19,7 @@ interface ProviderConfig {
   name: ProviderName;
   command: string;
   args: string[];
+  env: Record<string, string>;
 }
 
 class WorkerExecutionError extends Error {
@@ -30,6 +31,24 @@ class WorkerExecutionError extends Error {
   ) {
     super(message);
     this.name = "WorkerExecutionError";
+  }
+}
+
+function ensureLogsDir() {
+  if (!fs.existsSync(LOGS_DIR)) {
+    fs.mkdirSync(LOGS_DIR, { recursive: true });
+  }
+}
+
+function logTaskEvent(taskId: string, message: string) {
+  try {
+    ensureLogsDir();
+    const timestamp = new Date().toISOString();
+    const logEntry = `[${timestamp}] [TASK-${taskId}] ${message}\n`;
+    const logFile = path.join(LOGS_DIR, "errors.log");
+    fs.appendFileSync(logFile, logEntry, "utf-8");
+  } catch (err) {
+    process.stderr.write(`[LOG ERROR] Failed to write to logs/errors.log: ${err instanceof Error ? err.message : String(err)}\n`);
   }
 }
 
@@ -56,16 +75,22 @@ class ResidentWorker {
 
     try {
       process.stderr.write(`[WORKER ${this.config.name}:${this.id} ${taskId}] START\n`);
+      logTaskEvent(taskId, `START - context: [${contract.context_needed.join(", ")}]`);
+
       const prompt = this.buildPrompt(contract);
       const output = await this.executeCommand(prompt);
 
       await this.sendClear();
 
+      const outputSnippet = output.substring(0, 200);
       process.stderr.write(`[WORKER ${this.config.name}:${this.id} ${taskId}] SUCCESS\n`);
+      logTaskEvent(taskId, `SUCCESS - output: ${outputSnippet}`);
+
       return { provider: this.config.name, output };
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       process.stderr.write(`[WORKER ${this.config.name}:${this.id} ${taskId}] FAILED — ${message}\n`);
+      logTaskEvent(taskId, `FAILED - ${message}`);
       throw err;
     } finally {
       this.lastUsed = Date.now();
@@ -145,23 +170,48 @@ class WorkerPool {
   private providerBlockedUntil: Record<ProviderName, number> = { claude: 0, copilot: 0 };
 
   constructor(size: number, cooldownMs: number) {
+    const openrouterApiKey = process.env.OPENROUTER_API_KEY;
+    if (!openrouterApiKey) {
+      throw new Error(
+        "OPENROUTER_API_KEY environment variable is not set. Please set it before starting the worker pool.",
+      );
+    }
+
     for (let i = 0; i < size; i++) {
       const isClaude = i % 2 === 0;
+
+      const openrouterEnv = {
+        OPENROUTER_API_KEY: openrouterApiKey,
+      };
+
       const config: ProviderConfig = isClaude
         ? {
-            name: "claude",
-            command: "claude",
-            args: ["--model", "claude-haiku-4-5-20251001", "--dangerously-skip-permissions", "--output-format", "json", "-p"],
-          }
+          name: "claude",
+          command: "claude",
+          args: ["--model", "claude-haiku-4-5-20251001", "--dangerously-skip-permissions", "--output-format", "json", "-p"],
+          env: {
+            ...openrouterEnv,
+            ANTHROPIC_BASE_URL: "https://openrouter.ai/api",
+            ANTHROPIC_API_KEY: openrouterApiKey,
+          },
+        }
         : {
-            name: "copilot",
-            command: "copilot",
-            args: ["--allow-all", "--output-format", "text", "-p"],
-          };
+          name: "copilot",
+          command: "copilot",
+          args: ["--allow-all", "--output-format", "text", "-p"],
+          env: {
+            ...openrouterEnv,
+            COPILOT_PROVIDER_BASE_URL: "https://openrouter.ai/api/v1",
+            COPILOT_PROVIDER_API_KEY: openrouterApiKey,
+            COPILOT_MODEL: "claude-haiku-4-5-20251001",
+          },
+        };
 
       setTimeout(() => {
         this.workers.push(new ResidentWorker(i, config, cooldownMs));
-        process.stderr.write(`[POOL] Worker ${i} (${config.name}) initialized\n`);
+        process.stderr.write(
+          `[POOL] Worker ${i} (${config.name}) initialized with OpenRouter (DeepSeek V3.2)\n`,
+        );
       }, i * 500);
     }
 
@@ -201,7 +251,9 @@ class WorkerPool {
           .catch((err) => {
             if (isQuotaError(err)) {
               const provider = err instanceof WorkerExecutionError ? err.provider : "unknown";
-              process.stderr.write(`[POOL] Quota error from ${provider}; engaging 5-minute backoff\n`);
+              process.stderr.write(
+                `[POOL] Quota error from ${provider}; engaging 5-minute backoff\n`,
+              );
               this.providerBlockedUntil[provider as ProviderName] = Date.now() + 300000;
             }
 

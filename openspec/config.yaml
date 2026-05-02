@@ -1,20 +1,44 @@
+# openspec/config.yaml
 schema: spec-driven
 
-# Project context (optional)
-# This is shown to AI when creating artifacts.
-# Add your tech stack, conventions, style guides, domain knowledge, etc.
-# Example:
-#   context: |
-#     Tech stack: TypeScript, React, Node.js
-#     We use conventional commits
-#     Domain: e-commerce platform
+context: |
+  DESIGN PRINCIPLES
 
-# Per-artifact rules (optional)
-# Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always include a "Non-goals" section
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
+  Apply all five SOLID principles to every class, module, interface, and function.
+  Violations found during planning must be corrected before output is produced.
+
+  S — One reason to change. If you can name two, split the class.
+  O — New behavior via new code, not by editing existing conditionals.
+  L — Subtypes must be fully substitutable. Callers never check the concrete type.
+  I — No class implements a method it doesn't need. Hollow methods mean split the interface.
+  D — High-level modules depend on abstractions, never on concrete infrastructure.
+      Inject at the composition root.
+
+  ARCHITECTURE CONSISTENCY
+  Before writing anything — read existing code in the same module first.
+  Match established patterns for error handling, file structure, and abstraction level.
+  Deviation from existing patterns, even if "better" in isolation, creates maintenance burden.
+
+rules:
+  proposal:
+    - "Every proposed file must have a header with the date and the git branch of all repositories it touches."
+    - "For every class or module introduced or modified, state its single responsibility in one sentence. If you cannot, the design is not ready."
+    - "If a new type requires editing an existing class's conditional logic, stop. Redesign so the new type carries its own behavior."
+    - "No high-level module may import or instantiate a concrete infrastructure class directly."
+
+  design:
+    - "For every interface, confirm every implementing class has a meaningful non-empty implementation of each method. If any is hollow, split the interface."
+    - "For every subclass, verify it honors the full behavioral contract of its parent. Document any deviation and justify substitutability."
+    - "Dependency graph must flow toward abstractions. If a high-level module points at a concrete class, insert an interface and invert the arrow."
+    - "Each class must have exactly one stated reason to change. Write it explicitly next to the class definition."
+    - "If any implementation contains 'NotImplementedException', 'NotImplementedError', or returns null for an interface method — split the interface immediately."
+
+  specs:
+    - "Each spec covers one responsibility. If it touches two unrelated concerns, split it."
+    - "Acceptance criteria must use interface-level language only — no concrete implementation names (MongoDB, ChromaDB, OpenAI, DOM APIs)."
+    - "Include at least one substitution scenario per polymorphic type: swapping one concrete implementation for another must produce identical observable behavior."
+
+  tasks:
+    - "Every task creating a new class must include a subtask stating its single responsibility explicitly."
+    - "Every task wiring dependencies must specify injection at the composition root, not inside business logic."
+    - "No task may require modifying existing conditional branching to accommodate a new type. If it does, add a prior refactor task first."
