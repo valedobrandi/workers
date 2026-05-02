@@ -120,7 +120,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 async function main() {
   const transport = new StdioServerTransport();
   await server.connect(transport);
-  console.error("Workers MCP server started (round-robin Claude/Copilot)");
+  console.error("Orchestrator Online: 6 Resident Workers Active");
 }
 
 main().catch((err) => {

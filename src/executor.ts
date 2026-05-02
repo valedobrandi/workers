@@ -1,12 +1,12 @@
-import { spawn } from "child_process";
+import { spawn, ChildProcess } from "child_process";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { Contract } from "./contracts.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const LOGS_DIR = path.join(__dirname, "../../logs");
-const SYSTEM_PROMPT = fs.readFileSync(path.join(__dirname, "../../src/prompts", "worker.txt"), "utf-8");
+const LOGS_DIR = path.join(__dirname, "../logs");
+const SYSTEM_PROMPT = fs.readFileSync(path.join(__dirname, "../src/prompts", "worker.txt"), "utf-8");
 
 type ProviderName = "claude" | "copilot";
 
@@ -33,170 +33,202 @@ class WorkerExecutionError extends Error {
   }
 }
 
-class ProviderLane {
-  private queue: Promise<void> = Promise.resolve();
-  private blockedUntil = 0;
+class ResidentWorker {
+  public isBusy = false;
+  private lastUsed = 0;
+  public readonly providerName: ProviderName;
 
   constructor(
-    readonly provider: ProviderConfig,
+    public readonly id: number,
+    private readonly config: ProviderConfig,
     private readonly cooldownMs: number,
-    private readonly quotaBackoffMs: number,
-  ) {}
-
-  run(contract: Contract): Promise<WorkerExecutionResult> {
-    const execution = this.queue.then(async () => {
-      const waitMs = Math.max(0, this.blockedUntil - Date.now());
-
-      if (waitMs > 0) {
-        await delay(waitMs);
-      }
-
-      try {
-        const output = await runProvider(this.provider, contract);
-        return { provider: this.provider.name, output };
-      } catch (err) {
-        if (isQuotaError(err)) {
-          this.blockedUntil = Date.now() + this.quotaBackoffMs;
-        }
-
-        throw err;
-      } finally {
-        await delay(this.cooldownMs);
-      }
-    });
-
-    this.queue = execution.then(() => undefined, () => undefined);
-    return execution;
+  ) {
+    this.providerName = config.name;
   }
-}
 
-class RoundRobinScheduler {
-  private nextIndex = 0;
-
-  constructor(private readonly lanes: ProviderLane[]) {}
+  public isReady(): boolean {
+    return !this.isBusy && Date.now() - this.lastUsed >= this.cooldownMs;
+  }
 
   async run(contract: Contract): Promise<WorkerExecutionResult> {
-    const primaryLane = this.lanes[this.nextIndex];
-    this.nextIndex = (this.nextIndex + 1) % this.lanes.length;
+    this.isBusy = true;
+    const taskId = Date.now().toString().slice(-6);
 
     try {
-      return await primaryLane.run(contract);
+      process.stderr.write(`[WORKER ${this.config.name}:${this.id} ${taskId}] START\n`);
+      const prompt = this.buildPrompt(contract);
+      const output = await this.executeCommand(prompt);
+
+      await this.sendClear();
+
+      process.stderr.write(`[WORKER ${this.config.name}:${this.id} ${taskId}] SUCCESS\n`);
+      return { provider: this.config.name, output };
     } catch (err) {
-      if (!isQuotaError(err) || this.lanes.length < 2) {
-        throw err;
-      }
+      const message = err instanceof Error ? err.message : String(err);
+      process.stderr.write(`[WORKER ${this.config.name}:${this.id} ${taskId}] FAILED — ${message}\n`);
+      throw err;
+    } finally {
+      this.lastUsed = Date.now();
+      this.isBusy = false;
+    }
+  }
 
-      const fallbackLane = this.lanes[this.nextIndex];
-      this.nextIndex = (this.nextIndex + 1) % this.lanes.length;
+  private buildPrompt(contract: Contract): string {
+    const constraints = (contract.constraints ?? []).join("\n");
+    return [
+      SYSTEM_PROMPT,
+      `\n\nTASK: ${contract.task}`,
+      `CONTEXT NEEDED: ${contract.context_needed.join(", ")}`,
+      `SUCCESS CRITERIA: ${contract.success_criteria}`,
+      constraints ? `CONSTRAINTS:\n${constraints}` : "",
+      `EXPECTED OUTPUT: ${contract.expected_output}`,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  }
 
-      if (fallbackLane === primaryLane) {
-        throw err;
-      }
+  private executeCommand(prompt: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const child = spawn(this.config.command, [...this.config.args, prompt], {
+        timeout: 240000,
+      });
 
-      process.stderr.write(
-        `[SCHEDULER] ${primaryLane.provider.name} quota blocked; retrying with ${fallbackLane.provider.name}\n`,
-      );
+      let stdout = "";
+      let stderr = "";
 
-      return fallbackLane.run(contract);
+      child.stdout?.on("data", (data) => {
+        stdout += data.toString();
+      });
+
+      child.stderr?.on("data", (data) => {
+        stderr += data.toString();
+      });
+
+      child.on("error", (err) => {
+        reject(new WorkerExecutionError(err.message, this.config.name, stdout, stderr));
+      });
+
+      child.on("close", (code) => {
+        if (code === 0) {
+          resolve(this.parseOutput(stdout));
+        } else {
+          reject(
+            new WorkerExecutionError(
+              `Process exited with code ${code}`,
+              this.config.name,
+              stdout,
+              stderr,
+            ),
+          );
+        }
+      });
+    });
+  }
+
+  private async sendClear(): Promise<void> {
+    process.stderr.write(`[WORKER ${this.config.name}:${this.id}] Context cleared\n`);
+  }
+
+  private parseOutput(raw: string): string {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed.result ?? parsed.content?.[0]?.text ?? raw;
+    } catch {
+      return raw;
     }
   }
 }
 
-const DEFAULT_COOLDOWN_MS = normalizeDuration(process.env.WORKER_COOLDOWN_MS, 9000);
-const DEFAULT_QUOTA_BACKOFF_MS = normalizeDuration(process.env.WORKER_QUOTA_BACKOFF_MS, 300000);
+class WorkerPool {
+  private workers: ResidentWorker[] = [];
+  private queue: Array<{ contract: Contract; resolve: (value: string) => void; reject: (err: unknown) => void }> = [];
+  private providerBlockedUntil: Record<ProviderName, number> = { claude: 0, copilot: 0 };
 
-const scheduler = new RoundRobinScheduler([
-  new ProviderLane(
-    {
-      name: "claude",
-      command: "claude",
-      args: [
-        "--model",
-        "claude-haiku-4-5-20251001",
-        "--dangerously-skip-permissions",
-        "--output-format",
-        "json",
-        "-p",
-      ],
-    },
-    DEFAULT_COOLDOWN_MS,
-    DEFAULT_QUOTA_BACKOFF_MS,
-  ),
-  new ProviderLane(
-    {
-      name: "copilot",
-      command: "copilot",
-      args: ["--allow-all", "--output-format", "text", "-p"],
-    },
-    DEFAULT_COOLDOWN_MS,
-    DEFAULT_QUOTA_BACKOFF_MS,
-  ),
-]);
+  constructor(size: number, cooldownMs: number) {
+    for (let i = 0; i < size; i++) {
+      const isClaude = i % 2 === 0;
+      const config: ProviderConfig = isClaude
+        ? {
+            name: "claude",
+            command: "claude",
+            args: ["--model", "claude-haiku-4-5-20251001", "--dangerously-skip-permissions", "--output-format", "json", "-p"],
+          }
+        : {
+            name: "copilot",
+            command: "copilot",
+            args: ["--allow-all", "--output-format", "text", "-p"],
+          };
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
+      setTimeout(() => {
+        this.workers.push(new ResidentWorker(i, config, cooldownMs));
+        process.stderr.write(`[POOL] Worker ${i} (${config.name}) initialized\n`);
+      }, i * 500);
+    }
 
-function normalizeDuration(value: string | undefined, fallback: number): number {
-  const parsed = Number(value);
-
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
-}
-
-function ensureLogsDir() {
-  if (!fs.existsSync(LOGS_DIR)) {
-    fs.mkdirSync(LOGS_DIR, { recursive: true });
+    this.startQueueProcessor();
   }
-}
 
-function logError(taskId: string, message: string) {
-  ensureLogsDir();
-  const timestamp = new Date().toISOString();
-  const logFile = path.join(LOGS_DIR, "errors.log");
-  const logEntry = `[${timestamp}] [TASK-${taskId}] ${message}\n`;
-
-  fs.appendFileSync(logFile, logEntry, "utf-8");
-}
-
-function buildTaskPacket(contract: Contract): string {
-  const constraints = (contract.constraints ?? []).join("\n");
-  const taskId = Date.now().toString().slice(-6);
-
-  return [
-    `TASK-${taskId}`,
-    `OBJECTIVE: ${contract.task}`,
-    `CONTEXT NEEDED: ${contract.context_needed.join(", ")}`,
-    `SUCCESS CRITERIA: ${contract.success_criteria}`,
-    constraints ? `CONSTRAINTS:\n${constraints}` : "",
-    `EXPECTED OUTPUT: ${contract.expected_output}`,
-  ]
-    .filter(Boolean)
-    .join("\n\n");
-}
-
-function buildPrompt(contract: Contract): string {
-  return [SYSTEM_PROMPT, buildTaskPacket(contract)].join("\n\n");
-}
-
-function createTaskId(): string {
-  return Date.now().toString().slice(-6);
-}
-
-function parseWorkerOutput(raw: string): string {
-  try {
-    const parsed = JSON.parse(raw);
-    return parsed.result ?? parsed.content?.[0]?.text ?? raw;
-  } catch {
-    return raw;
+  async enqueue(contract: Contract): Promise<string> {
+    return new Promise((resolve, reject) => {
+      this.queue.push({ contract, resolve, reject });
+      process.stderr.write(`[POOL] Task queued. Queue depth: ${this.queue.length}\n`);
+    });
   }
-}
 
-function isWorkerExecutionError(error: unknown): error is WorkerExecutionError {
-  return error instanceof WorkerExecutionError;
+  private startQueueProcessor() {
+    setInterval(async () => {
+      if (this.queue.length === 0) return;
+
+      const worker = this.workers.find((w) => w.isReady() && !this.isProviderBlocked(w.providerName));
+
+      if (worker) {
+        const { contract, resolve, reject } = this.queue.shift()!;
+
+        worker
+          .run(contract)
+          .then((result) => {
+            const response = JSON.stringify(
+              {
+                STATUS: "SUCCESS",
+                PROVIDER: result.provider,
+                WORKER_OUTPUT: result.output,
+              },
+              null,
+              2,
+            );
+            resolve(response);
+          })
+          .catch((err) => {
+            if (isQuotaError(err)) {
+              const provider = err instanceof WorkerExecutionError ? err.provider : "unknown";
+              process.stderr.write(`[POOL] Quota error from ${provider}; engaging 5-minute backoff\n`);
+              this.providerBlockedUntil[provider as ProviderName] = Date.now() + 300000;
+            }
+
+            const response = JSON.stringify(
+              {
+                STATUS: "FAILURE",
+                PROVIDER: err instanceof WorkerExecutionError ? err.provider : "unknown",
+                ERROR: err instanceof Error ? err.message : String(err),
+                STDERR: err instanceof WorkerExecutionError ? err.stderr : "",
+                STDOUT: err instanceof WorkerExecutionError ? err.stdout : "",
+              },
+              null,
+              2,
+            );
+            resolve(response);
+          });
+      }
+    }, 100);
+  }
+
+  private isProviderBlocked(provider: ProviderName): boolean {
+    return Date.now() < this.providerBlockedUntil[provider];
+  }
 }
 
 function isQuotaError(error: unknown): boolean {
-  if (!isWorkerExecutionError(error)) {
+  if (!(error instanceof WorkerExecutionError)) {
     return false;
   }
 
@@ -210,118 +242,9 @@ function isQuotaError(error: unknown): boolean {
   );
 }
 
-function spawnAsync(provider: ProviderName, cmd: string, args: string[]): Promise<{ stdout: string; stderr: string }> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { timeout: 240000 });
-    let stdout = "";
-    let stderr = "";
-
-    child.stdout?.on("data", (data) => {
-      stdout += data.toString();
-    });
-
-    child.stderr?.on("data", (data) => {
-      stderr += data.toString();
-    });
-
-    child.on("error", (err) => {
-      reject(new WorkerExecutionError(err.message, provider, stdout, stderr));
-    });
-
-    child.on("close", (code) => {
-      if (code === 0) {
-        resolve({ stdout, stderr });
-        return;
-      }
-
-      reject(new WorkerExecutionError(`Process exited with code ${code}`, provider, stdout, stderr));
-    });
-  });
-}
-
-async function runProvider(provider: ProviderConfig, contract: Contract): Promise<string> {
-  const taskId = createTaskId();
-  const contextFiles = contract.context_needed.join(", ");
-
-  process.stderr.write(`[WORKER ${provider.name} ${taskId}] context: [${contextFiles}]\n`);
-
-  try {
-    const { stdout } = await spawnAsync(provider.name, provider.command, [
-      ...provider.args,
-      `${buildPrompt(contract)}`,
-    ]);
-
-    const workerOutput = parseWorkerOutput(stdout);
-    const successMsg = `SUCCESS — output: ${workerOutput.slice(0, 200)}`;
-
-    process.stderr.write(`[WORKER ${provider.name} ${taskId}] ${successMsg}\n`);
-    logError(taskId, `${provider.name.toUpperCase()} ${successMsg}`);
-
-    return workerOutput;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-
-    process.stderr.write(`[WORKER ${provider.name} ${taskId}] FAILED — ${message}\n`);
-    logError(taskId, `${provider.name.toUpperCase()} FAILED — ${message}`);
-
-    if (isWorkerExecutionError(error)) {
-      if (error.stderr) {
-        process.stderr.write(`[WORKER ${provider.name} ${taskId}] stderr: ${error.stderr}\n`);
-        logError(taskId, `${provider.name.toUpperCase()} stderr: ${error.stderr}`);
-      }
-
-      if (error.stdout) {
-        process.stderr.write(`[WORKER ${provider.name} ${taskId}] stdout: ${error.stdout}\n`);
-        logError(taskId, `${provider.name.toUpperCase()} stdout: ${error.stdout}`);
-      }
-    }
-
-    throw error;
-  }
-}
-
-function formatSuccess(taskId: string, provider: ProviderName, output: string): string {
-  return JSON.stringify(
-    {
-      STATUS: "SUCCESS",
-      TASK_ID: taskId,
-      PROVIDER: provider,
-      WORKER_OUTPUT: output,
-    },
-    null,
-    2,
-  );
-}
-
-function formatFailure(taskId: string, error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
-  const provider = isWorkerExecutionError(error) ? error.provider : "unknown";
-
-  return JSON.stringify(
-    {
-      STATUS: "FAILURE",
-      TASK_ID: taskId,
-      PROVIDER: provider,
-      ERROR: message,
-      STDERR: isWorkerExecutionError(error) ? error.stderr : "",
-      STDOUT: isWorkerExecutionError(error) ? error.stdout : "",
-    },
-    null,
-    2,
-  );
-}
+const DEFAULT_COOLDOWN_MS = 3000;
+const pool = new WorkerPool(6, DEFAULT_COOLDOWN_MS);
 
 export async function runWorker(contract: Contract): Promise<string> {
-  const taskId = createTaskId();
-
-  try {
-    const result = await scheduler.run(contract);
-    return formatSuccess(taskId, result.provider, result.output);
-  } catch (error) {
-    if (isQuotaError(error)) {
-      process.stderr.write(`[SCHEDULER] quota exhausted; provider backoff engaged\n`);
-    }
-
-    return formatFailure(taskId, error);
-  }
+  return pool.enqueue(contract);
 }
