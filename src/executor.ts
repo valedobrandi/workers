@@ -3,6 +3,7 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { Contract } from "./contracts.js";
+import { loadModelConfig, listAvailableConfigs } from "./config.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const LOGS_DIR = path.join(__dirname, "../logs");
@@ -169,50 +170,29 @@ class WorkerPool {
   private queue: Array<{ contract: Contract; resolve: (value: string) => void; reject: (err: unknown) => void }> = [];
   private providerBlockedUntil: Record<ProviderName, number> = { claude: 0, copilot: 0 };
 
-  constructor(size: number, cooldownMs: number) {
-    const openrouterApiKey = process.env.OPENROUTER_API_KEY;
-    if (!openrouterApiKey) {
-      throw new Error(
-        "OPENROUTER_API_KEY environment variable is not set. Please set it before starting the worker pool.",
-      );
-    }
+  constructor(size: number, cooldownMs: number, configName: string = "claude-haiku-baseline") {
+    try {
+      const modelConfig = loadModelConfig(configName);
 
-    for (let i = 0; i < size; i++) {
-      const isClaude = i % 2 === 0;
-
-      const openrouterEnv = {
-        OPENROUTER_API_KEY: openrouterApiKey,
-      };
-
-      const config: ProviderConfig = isClaude
-        ? {
-          name: "claude",
-          command: "claude",
-          args: ["--model", "claude-haiku-4-5-20251001", "--dangerously-skip-permissions", "--output-format", "json", "-p"],
-          env: {
-            ...openrouterEnv,
-            ANTHROPIC_BASE_URL: "https://openrouter.ai/api",
-            ANTHROPIC_API_KEY: openrouterApiKey,
-          },
-        }
-        : {
-          name: "copilot",
-          command: "copilot",
-          args: ["--allow-all", "--output-format", "text", "-p"],
-          env: {
-            ...openrouterEnv,
-            COPILOT_PROVIDER_BASE_URL: "https://openrouter.ai/api/v1",
-            COPILOT_PROVIDER_API_KEY: openrouterApiKey,
-            COPILOT_MODEL: "claude-haiku-4-5-20251001",
-          },
+      for (let i = 0; i < size; i++) {
+        const config: ProviderConfig = {
+          name: modelConfig.provider,
+          command: modelConfig.command,
+          args: modelConfig.args,
+          env: modelConfig.env,
         };
 
-      setTimeout(() => {
-        this.workers.push(new ResidentWorker(i, config, cooldownMs));
-        process.stderr.write(
-          `[POOL] Worker ${i} (${config.name}) initialized with OpenRouter (DeepSeek V3.2)\n`,
-        );
-      }, i * 500);
+        setTimeout(() => {
+          this.workers.push(new ResidentWorker(i, config, cooldownMs));
+          process.stderr.write(
+            `[POOL] Worker ${i} (${config.name}) initialized from config "${configName}"\n`,
+          );
+        }, i * 500);
+      }
+    } catch (err) {
+      throw new Error(
+        `Failed to initialize WorkerPool with config "${configName}": ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
 
     this.startQueueProcessor();

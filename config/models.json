@@ -1,0 +1,70 @@
+{
+  "claude-haiku-baseline": {
+    "provider": "claude",
+    "model": "claude-haiku-4-5-20251001",
+    "command": "claude",
+    "args": [
+      "--model",
+      "claude-haiku-4-5-20251001",
+      "--dangerously-skip-permissions",
+      "--output-format",
+      "json",
+      "-p"
+    ],
+    "env": {
+      "OPENROUTER_API_KEY": "{{ OPENROUTER_API_KEY }}",
+      "ANTHROPIC_BASE_URL": "https://openrouter.ai/api",
+      "ANTHROPIC_API_KEY": "{{ OPENROUTER_API_KEY }}"
+    },
+    "systemPrompt": "src/prompts/worker.txt",
+    "metadata": {
+      "testedDate": "2026-05-02",
+      "notes": "Baseline Claude Haiku configuration using OpenRouter"
+    }
+  },
+  "copilot-default": {
+    "provider": "copilot",
+    "model": "claude-haiku-4-5-20251001",
+    "command": "copilot",
+    "args": [
+      "--allow-all",
+      "--output-format",
+      "text",
+      "-p"
+    ],
+    "env": {
+      "OPENROUTER_API_KEY": "{{ OPENROUTER_API_KEY }}",
+      "COPILOT_PROVIDER_BASE_URL": "https://openrouter.ai/api/v1",
+      "COPILOT_PROVIDER_API_KEY": "{{ OPENROUTER_API_KEY }}",
+      "COPILOT_MODEL": "claude-haiku-4-5-20251001"
+    },
+    "systemPrompt": "src/prompts/worker.txt",
+    "metadata": {
+      "testedDate": "2026-05-02",
+      "notes": "Default Copilot configuration using OpenRouter with Claude Haiku"
+    }
+  },
+  "claude-opus-experimental": {
+    "provider": "claude",
+    "model": "claude-opus-4-7",
+    "command": "claude",
+    "args": [
+      "--model",
+      "claude-opus-4-7",
+      "--dangerously-skip-permissions",
+      "--output-format",
+      "json",
+      "-p"
+    ],
+    "env": {
+      "OPENROUTER_API_KEY": "{{ OPENROUTER_API_KEY }}",
+      "ANTHROPIC_BASE_URL": "https://openrouter.ai/api",
+      "ANTHROPIC_API_KEY": "{{ OPENROUTER_API_KEY }}"
+    },
+    "systemPrompt": "src/prompts/worker.txt",
+    "metadata": {
+      "testedDate": "2026-05-02",
+      "notes": "Experimental configuration testing Claude Opus 4.7 for comparison"
+    }
+  }
+}
