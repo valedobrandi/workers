@@ -7,3 +7,11 @@ export interface WorkerContract {
 }
 
 export type Contract = WorkerContract;
+
+export interface DeliveryReport {
+  success: boolean;
+  summary: string;
+  findings?: string[];
+  artifacts?: string[];  // file paths created/modified
+  error?: string;        // if success=false
+}

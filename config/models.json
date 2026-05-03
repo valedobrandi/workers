@@ -44,27 +44,27 @@
       "notes": "Default Copilot configuration using OpenRouter with Claude Haiku"
     }
   },
-  "claude-opus-experimental": {
-    "provider": "claude",
-    "model": "claude-opus-4-7",
+  "deepseek-openroute": {
+    "provider": "openroute",
+    "model": "deepseek/deepseek-v3.2",
     "command": "claude",
     "args": [
       "--model",
-      "claude-opus-4-7",
+      "deepseek/deepseek-v3.2",
       "--dangerously-skip-permissions",
-      "--output-format",
-      "json",
+      "--system-prompt",
       "-p"
     ],
     "env": {
       "OPENROUTER_API_KEY": "{{ OPENROUTER_API_KEY }}",
+      "ANTHROPIC_AUTH_TOKEN": "$OPENROUTER_API_KEY",
       "ANTHROPIC_BASE_URL": "https://openrouter.ai/api",
-      "ANTHROPIC_API_KEY": "{{ OPENROUTER_API_KEY }}"
+      "ANTHROPIC_API_KEY": ""
     },
-    "systemPrompt": "src/prompts/worker.txt",
+    "systemPrompt": "/home/bernardoalbuquerque/.claude/workers.worktrees/deliver_report/src/prompts/worker.txt",
     "metadata": {
       "testedDate": "2026-05-02",
-      "notes": "Experimental configuration testing Claude Opus 4.7 for comparison"
+      "notes": "Experimental configuration testing DeepSeek V3.2 for comparison"
     }
   }
 }

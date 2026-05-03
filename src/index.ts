@@ -1,5 +1,9 @@
 #!/usr/bin/env node
 
+// Load .env FIRST — before any other import that might read process.env
+import { loadDotEnv } from "./env-loader.js";
+loadDotEnv();
+
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import {
   ListToolsRequestSchema,
@@ -7,32 +11,32 @@ import {
   Tool,
 } from "@modelcontextprotocol/sdk/types.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { validateContract } from "./validators.js"; 
-import { runWorker } from "./executor.js"; 
+import { validateContract } from "./validators.js";
+import { runWorker } from "./executor.js";
 
 const server = new Server({
   name: "workers",
   version: "1.0.0",
 });
 
-// Register tools capability before setting handlers
 server.registerCapabilities({
   tools: {},
 });
 
 const tools: Tool[] = [
   {
-    name: "junior-engineer-worker",
+    name: "software-engineering",
     description: `Delegate ONE atomic task to a Junior Engineer agent.
 
-    The Junior Engineer is haiku model with full toolscmd access. It reads what it needs,
-    acts, and returns synthesised facts — never raw content.
+The Junior Engineer has full tool access. It reads what it needs,
+acts, and calls deliver_report when done — returning structured facts,
+never raw stdout.
 
-    YOU provide: what to achieve and where.
-    JUNIOR decides: whether to read first, what to change, how to verify.
+YOU provide: what to achieve and where.
+JUNIOR decides: whether to read first, what to change, how to verify.
 
-    One call = one concern. If you need two things done, make two calls.
-    Never describe the solution — describe the goal.`,
+One call = one concern. If you need two things done, make two calls.
+Never describe the solution — describe the goal.`,
 
     inputSchema: {
       type: "object" as const,
@@ -46,13 +50,15 @@ const tools: Tool[] = [
         context_needed: {
           type: "array",
           items: { type: "string" },
-          description: "Exact file paths or data the junior engineer needs access to. No patterns.",
+          description:
+            "Exact absolute file paths the junior engineer needs access to. Never empty for file tasks.",
           minItems: 1,
         },
         expected_output: {
           type: "string",
           description:
-            "What the junior engineer must return. Facts, not content. e.g. 'Confirm split succeeded and list new function names'",
+            "What the junior engineer must return. Facts, not content. " +
+            "e.g. 'Confirm split succeeded and list new function names'",
         },
         success_criteria: {
           type: "string",
@@ -61,26 +67,26 @@ const tools: Tool[] = [
         constraints: {
           type: "array",
           items: { type: "string" },
-          description: "Hard constraints the junior engineer must respect",
+          description: "Hard constraints the junior engineer must respect.",
         },
       },
     },
   },
 ];
 
-server.setRequestHandler(ListToolsRequestSchema, async () => ({
-  tools,
-}));
+server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
 
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const { name, arguments: args = {} } = request.params;
   const argsObj = args as Record<string, unknown>;
 
   const start = Date.now();
-  process.stderr.write(`[MCP] ${name} START — task: ${JSON.stringify(argsObj.task)}\n`);
+  process.stderr.write(
+    `[MCP] ${name} START — task: ${JSON.stringify(argsObj.task)}\n`,
+  );
 
   try {
-    if (name === "junior-engineer-worker") {
+    if (name === "software-engineering") {
       const contract = {
         task: argsObj.task,
         context_needed: argsObj.context_needed,
@@ -91,20 +97,22 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
       validateContract(contract);
 
-      const workerResult = await runWorker(contract);
+      const result = await runWorker(contract);
 
       const duration = Date.now() - start;
       process.stderr.write(`[MCP] ${name} DONE — ${duration}ms\n`);
 
       return {
-        content: [{ type: "text", text: workerResult }],
+        content: [{ type: "text", text: result }],
       };
     }
 
     throw new Error(`Unknown tool: ${name}`);
   } catch (err: any) {
     const duration = Date.now() - start;
-    process.stderr.write(`[MCP] ${name} ERROR — ${duration}ms — ${err.message}\n`);
+    process.stderr.write(
+      `[MCP] ${name} ERROR — ${duration}ms — ${err.message}\n`,
+    );
     return {
       content: [
         {
@@ -120,7 +128,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 async function main() {
   const transport = new StdioServerTransport();
   await server.connect(transport);
-  console.error("Orchestrator Online: 6 Resident Workers Active");
+  console.error("Orchestrator Online: Workers Active");
 }
 
 main().catch((err) => {

@@ -125,3 +125,17 @@ Let me search for the import and get a targeted view:
 
 ● Search (grep)
   │ "imp
+[2026-05-03T08:36:43.450Z] [TASK-403447] START — context: [/home/bernardoalbuquerque/Desktop/GITHUB_REP/taskmaster_42] callback: http://127.0.0.1:33891/mcp
+[2026-05-03T08:39:47.064Z] [TASK-403447] FAILED — Process exited with code 1
+[2026-05-03T08:40:37.138Z] [TASK-637138] START — context: [/home/bernardoalbuquerque/Desktop/GITHUB_REP/taskmaster_42] callback: http://127.0.0.1:45691/mcp
+[2026-05-03T08:43:53.930Z] [TASK-637138] FAILED — Process exited with code 1
+[2026-05-03T08:44:14.400Z] [TASK-854399] START — context: [/home/bernardoalbuquerque/Desktop/GITHUB_REP/taskmaster_42] callback: http://127.0.0.1:46669/mcp
+[2026-05-03T09:07:22.577Z] [TASK-242573] START — context: [/home/bernardoalbuquerque] callback: http://127.0.0.1:46127/mcp
+[2026-05-03T09:10:27.198Z] [TASK-242573] FAILED — Process exited with code 1
+[2026-05-03T09:10:32.342Z] [TASK-432341] START — context: [/home/bernardoalbuquerque/.claude] callback: http://127.0.0.1:43623/mcp
+[2026-05-03T09:14:30.551Z] [TASK-670548] START — context: [/home/bernardoalbuquerque] callback: http://127.0.0.1:44241/mcp
+[2026-05-03T09:17:39.492Z] [TASK-670548] FAILED — Process exited with code 1
+[2026-05-03T09:29:14.528Z] [TASK-554526] START — context: [/home/bernardoalbuquerque/Desktop/GITHUB_REP/gophercises/taskmaster] callback: http://127.0.0.1:46537/mcp
+[2026-05-03T09:32:30.204Z] [TASK-554526] FAILED — Process exited with code 1
+[2026-05-03T09:32:44.441Z] [TASK-764441] START — context: [/home/bernardoalbuquerque/Desktop/GITHUB_REP/gophercises/taskmaster/openspec, /home/bernardoalbuquerque/Desktop/GITHUB_REP/gophercises/taskmaster/specs] callback: http://127.0.0.1:35249/mcp
+[2026-05-03T09:35:50.949Z] [TASK-764441] FAILED — Process exited with code 1
